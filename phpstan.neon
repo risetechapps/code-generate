@@ -1,0 +1,9 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 6
+    paths:
+        - src
+        # Models de teste: fazem o PHPStan analisar a trait HasCodeGenerate
+        - tests/Models

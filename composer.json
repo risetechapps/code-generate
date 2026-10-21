@@ -1,0 +1,69 @@
+{
+    "name": "risetechapps/code-generate",
+    "description": "Generate sequential codes for Laravel Eloquent models with support for prefixes, reset patterns, and multiple database drivers",
+    "keywords": [
+        "risetechapps",
+        "Rise Tech",
+        "code-generate",
+        "sequential-code",
+        "laravel",
+        "eloquent",
+        "mysql",
+        "postgresql",
+        "sqlserver"
+    ],
+    "homepage": "https://github.com/risetechapps/code-generate",
+    "license": "MIT",
+    "type": "library",
+    "authors": [
+        {
+            "name": "Rise Tech",
+            "email": "apps@risetech.com.br",
+            "role": "Developer"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "illuminate/cache": "^12.0|^13.0",
+        "illuminate/console": "^12.0|^13.0",
+        "illuminate/database": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.13",
+        "laravel/pint": "^1.32",
+        "orchestra/testbench": "^10.0|^11.0",
+        "phpunit/phpunit": "^11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "RiseTechApps\\CodeGenerate\\": "src"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "RiseTechApps\\CodeGenerate\\Tests\\": "tests"
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/phpunit",
+        "test-coverage": "vendor/bin/phpunit --coverage-html coverage",
+        "format": "vendor/bin/pint",
+        "analyse": "vendor/bin/phpstan analyse --memory-limit=1G"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "RiseTechApps\\CodeGenerate\\CodeGenerateServiceProvider"
+            ],
+            "aliases": {
+                "CodeGenerate": "RiseTechApps\\CodeGenerate\\CodeGenerateFacade"
+            }
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

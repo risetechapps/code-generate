@@ -1,0 +1,12 @@
+# Normaliza fim de linha: LF no repositório e no working tree
+* text=auto eol=lf
+
+# Fora do pacote distribuído (composer install --prefer-dist)
+/.github            export-ignore
+/tests              export-ignore
+/.gitattributes     export-ignore
+/.gitignore         export-ignore
+/phpunit.xml        export-ignore
+/phpstan.neon       export-ignore
+/pint.json          export-ignore
+/CONTRIBUTING.md    export-ignore

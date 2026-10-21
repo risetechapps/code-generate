@@ -1,0 +1,92 @@
+name: run-tests
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main]
+
+jobs:
+    static-analysis:
+        runs-on: ubuntu-latest
+
+        name: Pint + PHPStan
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v4
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: 8.4
+                  coverage: none
+
+            - name: Install dependencies
+              run: composer update --prefer-dist --no-interaction
+
+            - name: Pint
+              run: vendor/bin/pint --test
+
+            - name: PHPStan
+              run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+
+    test:
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                php: [8.2, 8.4]
+                db: [sqlite, pgsql, mysql, sqlsrv]
+
+        name: PHP ${{ matrix.php }} - ${{ matrix.db }}
+
+        env:
+            DB_CONNECTION: ${{ matrix.db }}
+            DB_HOST: 127.0.0.1
+            DB_DATABASE: code_generate_test
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v4
+
+            # Cada job sobe só o banco que usa
+            - name: Start PostgreSQL
+              if: matrix.db == 'pgsql'
+              run: |
+                  docker run -d --name db -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=code_generate_test postgres:17
+                  until docker exec db pg_isready -U postgres; do sleep 2; done
+                  echo "DB_PORT=5432" >> $GITHUB_ENV
+                  echo "DB_USERNAME=postgres" >> $GITHUB_ENV
+                  echo "DB_PASSWORD=postgres" >> $GITHUB_ENV
+
+            - name: Start MySQL
+              if: matrix.db == 'mysql'
+              run: |
+                  docker run -d --name db -p 3306:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=code_generate_test mysql:8.4
+                  until docker exec db mysql -uroot -proot -e 'select 1' code_generate_test; do sleep 2; done
+                  echo "DB_PORT=3306" >> $GITHUB_ENV
+                  echo "DB_USERNAME=root" >> $GITHUB_ENV
+                  echo "DB_PASSWORD=root" >> $GITHUB_ENV
+
+            - name: Start SQL Server
+              if: matrix.db == 'sqlsrv'
+              run: |
+                  docker run -d --name db -p 1433:1433 -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Str0ng!Passw0rd' mcr.microsoft.com/mssql/server:2022-latest
+                  until docker exec db /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Str0ng!Passw0rd' -Q 'CREATE DATABASE code_generate_test'; do sleep 3; done
+                  echo "DB_PORT=1433" >> $GITHUB_ENV
+                  echo "DB_USERNAME=sa" >> $GITHUB_ENV
+                  echo "DB_PASSWORD=Str0ng!Passw0rd" >> $GITHUB_ENV
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: ${{ matrix.php }}
+                  extensions: pdo, pdo_sqlite, pdo_pgsql, pdo_mysql, sqlsrv, pdo_sqlsrv, mbstring
+                  coverage: none
+
+            - name: Install dependencies
+              run: composer update --prefer-dist --no-interaction
+
+            - name: Execute tests
+              run: vendor/bin/phpunit
