@@ -381,13 +381,27 @@ CodeGenerate::sync($client);   // sincroniza o grupo deste registro
 
 Para que um scope customizado seja sincronizável pela classe, implemente `EnumerableSequenceScope` (método `samples()`, que devolve um model de exemplo por grupo).
 
+### Scope padrão (registrado por outro pacote)
+
+Quem conhece a regra dos grupos pode valer para **todos os models** que não declaram scope, sem mexer em cada um (ex: um pacote multi-tenant que numera por filial):
+
+```php
+CodeGenerate::defaultScopeUsing(fn (Model $model) => $model instanceof TemFilial ? new FilialScope() : null);
+```
+
+- `null` no retorno = sequência única, como sem o gancho.
+- Model com `scope` próprio ignora o padrão; com `'scope' => false` recusa o padrão.
+- `CodeGenerate::defaultScopeUsing(null)` desliga.
+
+Quando a regra dos grupos muda por fora (o grupo de um registro passa a ser outro), o contador de um grupo pode ficar atrás de códigos criados enquanto valia a regra antiga. `CodeGenerate::forgetScopedCounters(Model::class)` apaga os contadores **com scope** do model (os sem scope ficam); o próximo código de cada grupo é semeado pelo maior código do grupo.
+
 ---
 
 ## 🔁 Manutenção dos Contadores
 
 ### Sincronizar após importação
 
-O contador é criado a partir do maior código da tabela **apenas no primeiro uso**. Se registros forem importados ou códigos editados por fora do package, sincronize:
+O contador é criado a partir do maior código da tabela **apenas no primeiro uso**. Só contam códigos cujo resto depois do prefixo é número: um código manual como `CAIXA` ou `PEDIDO-X` é ignorado (antes, por ser mais longo, zerava o contador e os códigos se repetiam). Se registros forem importados ou códigos editados por fora do package, sincronize:
 
 ```bash
 php artisan code-generate:sync "App\Models\Order" "App\Models\Client"
@@ -467,7 +481,7 @@ Dois requests simultâneos sempre recebem números diferentes, mesmo antes de o 
 DB::transaction(fn () => Order::create([...]));
 ```
 
-**Sequência estourada:** quando o próximo número não cabe nos dígitos disponíveis (ex: `PED9999` → `PED10000` com `length` 7), uma exceção `Sequence overflow` é lançada.
+**Passou dos dígitos:** o `length` é o tamanho **mínimo** (zeros à esquerda). Quando o próximo número não cabe nos dígitos (ex: `PED9999` com `length` 7), o código **cresce** (`PED10000`) em vez de travar o cadastro; os códigos já gravados não mudam. A exceção `Sequence overflow` só é lançada quando o código não cabe na **coluna** (ex: `varchar(7)`) ou em coluna **numérica com prefixo** (crescer confundiria os prefixos).
 
 ---
 

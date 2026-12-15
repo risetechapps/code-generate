@@ -17,7 +17,8 @@ trait HasCodeGenerate
             $configs = static::getCodeGenerateConfigs($model);
 
             foreach ($configs as $config) {
-                if ($model->{$config->field} === null) {
+                // Vazio conta como sem código: '' vindo de formulário ou importação gravava vazio
+                if (self::codeIsBlank($model->{$config->field})) {
                     try {
                         $result = CodeGenerate::generate($model, $config);
                         if ($result->success) {
@@ -44,12 +45,18 @@ trait HasCodeGenerate
 
                 foreach ($configs as $config) {
                     // Só protege código já emitido: registro sem código (coluna nullable) pode receber um
-                    if ($model->getOriginal($config->field) !== null) {
+                    if (!self::codeIsBlank($model->getOriginal($config->field))) {
                         $model->{$config->field} = $model->getOriginal($config->field);
                     }
                 }
             }
         });
+    }
+
+    /** Null ou texto vazio (só espaços também): o registro ainda não tem código. */
+    protected static function codeIsBlank(mixed $value): bool
+    {
+        return $value === null || (is_string($value) && trim($value) === '');
     }
 
     /**

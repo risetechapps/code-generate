@@ -4,6 +4,19 @@ Todas as mudanças relevantes do `risetechapps/code-generate` são documentadas 
 
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Adicionado
+
+- `CodeGenerate::defaultScopeUsing(?callable)`: scope padrão para os models que não declaram `scope` (ex: um pacote multi-tenant numerando por filial). `'scope' => false` na config recusa o padrão (`CodeConfig::$usesDefaultScope`, `withScope()`).
+- `CodeGenerate::forgetScopedCounters(Model|string)`: apaga os contadores com scope do model para serem semeados de novo pelo maior código de cada grupo (quando a regra dos grupos muda por fora).
+
+### Corrigido
+
+- **O código cresce em vez de travar o cadastro.** Com o `length` padrão (4), o registro 10.000 de cada tabela lançava `Sequence overflow` e o `creating` falhava (no stock: todo movimento parava). Agora `length` é o tamanho mínimo: `9999` → `10000`, `PED9999` → `PED10000`. A exceção só sai quando o código não cabe na coluna, ou em coluna numérica com prefixo. Em coluna numérica sem prefixo a semente passou a usar o `MAX` sem teto (antes, a faixa até 9999 não achava os números maiores).
+- **Semente do contador ignora códigos que não são número.** Sem a linha do contador (primeiro uso ou depois do `code-generate:purge`), o maior código era o mais longo: um código manual como `CAIXA01` contra `0003` (ou `PEDIDOX` com prefixo `PED`) virava 0 e o contador recomeçava, repetindo códigos. Agora só conta código cujo resto depois do prefixo é só dígito (lido por cursor, sem regex, nos 4 bancos).
+- **Código vazio é gerado.** `''` (ou só espaços) no campo contava como preenchido e gravava vazio; agora conta como sem código, no `creating` e na proteção do `updating`.
+
 ## [1.0.0] - 2026-10-21
 
 Primeira versão estável.

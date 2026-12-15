@@ -2,6 +2,7 @@
 
 namespace RiseTechApps\CodeGenerate;
 
+use Closure;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
@@ -180,6 +181,58 @@ class CodeGenerate
     }
 
     /**
+     * Remove os contadores POR GRUPO (scope) do model: o próximo código de cada
+     * grupo volta a ser semeado pelo maior código do grupo na tabela.
+     *
+     * Para quando a regra que define os grupos muda por fora (ex: o pacote de
+     * multi-tenant troca a política de compartilhamento): o contador antigo de um
+     * grupo pode estar atrás de códigos criados enquanto valia outra regra. Os
+     * contadores sem scope não são tocados.
+     *
+     * @throws CodeGenerateException
+     */
+    public static function forgetScopedCounters(Model|string $class): int
+    {
+        $instance = app(self::class);
+        $model = $instance->resolveModel($class);
+        $deleted = 0;
+
+        foreach ($instance->getConfigsFromModel($model) as $config) {
+            if ($config->scope === null) {
+                continue;
+            }
+
+            // Chave com scope: "{tabela}:{campo}:{prefixo}:{grupo}" (a sem scope não tem o 4º pedaço)
+            $pattern = str_replace(['!', '%', '_', '['], ['!!', '!%', '!_', '!['], "{$model->getTable()}:{$config->field}:");
+
+            $db = DB::connection($model->getConnectionName());
+            $column = $db->getQueryGrammar()->wrap('key');
+
+            $deleted += $db->table(self::SEQUENCES_TABLE)
+                ->whereRaw("{$column} like ? escape '!'", [$pattern . '%:%'])
+                ->delete();
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * Scope padrão dos models que não declaram o seu: o resolvedor recebe o model
+     * e devolve o scope (ou null = sequência única). Quem registra é a aplicação
+     * ou outro pacote (ex: um multi-tenant que numera por filial) — este pacote
+     * não conhece a regra. O model fica de fora com 'scope' => false. Null desliga.
+     *
+     * @param  (callable(Model): ?SequenceScope)|null  $resolver
+     */
+    public static function defaultScopeUsing(?callable $resolver): void
+    {
+        self::$defaultScopeResolver = $resolver === null ? null : Closure::fromCallable($resolver);
+    }
+
+    /** @var (Closure(Model): ?SequenceScope)|null */
+    private static ?Closure $defaultScopeResolver = null;
+
+    /**
      * Obtém a configuração principal do model (a primeira, se houver várias).
      */
     public function getConfigFromModel(Model $model): CodeConfig
@@ -188,15 +241,38 @@ class CodeGenerate
     }
 
     /**
-     * Obtém todas as configurações de geração de código do model.
-     *
-     * Ordem de resolução: codeGenerateConfigs(), codeGenerateConfig(),
-     * propriedade $codeGenerateConfig (única ou lista) e propriedades simples
-     * ($codeField, $codeLength, $codePrefix).
+     * Obtém todas as configurações de geração de código do model, com o scope
+     * padrão (defaultScopeUsing) nas que não declaram scope.
      *
      * @return array<CodeConfig>
      */
     public function getConfigsFromModel(Model $model): array
+    {
+        $configs = $this->declaredConfigs($model);
+
+        if (self::$defaultScopeResolver === null) {
+            return $configs;
+        }
+
+        return array_map(function (CodeConfig $config) use ($model) {
+            if ($config->scope !== null || !$config->usesDefaultScope) {
+                return $config;
+            }
+
+            $scope = (self::$defaultScopeResolver)($model);
+
+            return $scope === null ? $config : $config->withScope($scope);
+        }, $configs);
+    }
+
+    /**
+     * Configurações declaradas no model. Ordem de resolução: codeGenerateConfigs(),
+     * codeGenerateConfig(), propriedade $codeGenerateConfig (única ou lista) e
+     * propriedades simples ($codeField, $codeLength, $codePrefix).
+     *
+     * @return array<CodeConfig>
+     */
+    private function declaredConfigs(Model $model): array
     {
         if (method_exists($model, 'codeGenerateConfigs')) {
             return array_map(CodeConfig::fromArray(...), $model->codeGenerateConfigs());
@@ -302,7 +378,13 @@ class CodeGenerate
     }
 
     /**
-     * Monta o código final, validando se o número cabe nos dígitos disponíveis.
+     * Monta o código final.
+     *
+     * Passou dos dígitos configurados, o código cresce (PED9999 → PED10000) em vez
+     * de travar o cadastro: o length é o tamanho mínimo, com zeros à esquerda. Os
+     * códigos já gravados não mudam, e o currentMax acha o maior pelo tamanho.
+     * Só dá erro quando o código não cabe na coluna, ou em coluna numérica com
+     * prefixo (crescer confundiria os prefixos: '1' + '1000' = 11000 = '11' + '000').
      *
      * @param  Target  $target
      *
@@ -310,14 +392,28 @@ class CodeGenerate
      */
     private function format(array $target, int $nextId): string
     {
-        if (strlen((string) $nextId) > $target['idLength']) {
-            throw new CodeGenerateException(
-                "Sequence overflow for field '{$target['field']}': {$nextId} exceeds {$target['idLength']} digits. " .
-                'Consider increasing the code length.'
-            );
+        $number = str_pad((string) $nextId, $target['idLength'], '0', STR_PAD_LEFT);
+        $code = $target['prefix'] . $number;
+
+        if (strlen($number) > $target['idLength']) {
+            $fieldInfo = $target['fieldInfo'];
+
+            if ($fieldInfo->isNumeric() && $target['prefix'] !== '') {
+                throw new CodeGenerateException(
+                    "Sequence overflow for field '{$target['field']}': {$nextId} exceeds {$target['idLength']} digits " .
+                    "and a numeric column with prefix '{$target['prefix']}' cannot grow. Consider increasing the code length."
+                );
+            }
+
+            if (strlen($code) > $fieldInfo->length) {
+                throw new CodeGenerateException(
+                    "Sequence overflow for field '{$target['field']}': code '{$code}' exceeds the column max length " .
+                    "({$fieldInfo->length}). Consider a wider column."
+                );
+            }
         }
 
-        return $target['prefix'] . str_pad((string) $nextId, $target['idLength'], '0', STR_PAD_LEFT);
+        return $code;
     }
 
     /**
@@ -379,32 +475,41 @@ class CodeGenerate
         $column = $model->qualifyColumn($field);
 
         if ($target['fieldInfo']->isNumeric()) {
-            // Coluna numérica não suporta LIKE no PostgreSQL: usa faixa de valores
-            $latest = $query->whereBetween($column, [
-                (int) ($prefix . str_repeat('0', $idLength)),
-                (int) ($prefix . str_repeat('9', $idLength)),
-            ])->max($column);
-        } else {
-            // ESCAPE explícito: SQLite e SQL Server não têm caractere de escape padrão
-            $escaped = str_replace(['!', '%', '_', '['], ['!!', '!%', '!_', '!['], $prefix);
-            $wrapped = $db->getQueryGrammar()->wrap($column);
-            $lengthFunction = $db->getDriverName() === 'sqlsrv' ? 'len' : 'length';
+            // Sem prefixo o número cresce além do length (format): o maior é o MAX.
+            // Com prefixo, coluna numérica não suporta LIKE no PostgreSQL: faixa de valores.
+            $latest = $prefix === ''
+                ? $query->max($column)
+                : $query->whereBetween($column, [
+                    (int) ($prefix . str_repeat('0', $idLength)),
+                    (int) ($prefix . str_repeat('9', $idLength)),
+                ])->max($column);
 
-            // MAX() de texto erra com tamanhos diferentes ('PED250' > 'PED0252'):
-            // com o mesmo prefixo, o código mais longo é o maior número
-            $latest = $query
-                ->whereRaw("{$wrapped} like ? escape '!'", [$escaped . '%'])
-                ->orderByRaw("{$lengthFunction}({$wrapped}) desc")
-                ->orderBy($column, 'desc')
-                ->value($column);
+            return $latest === null ? 0 : (int) substr((string) $latest, strlen($prefix));
         }
 
-        if ($latest === null) {
-            return 0;
-        }
+        // ESCAPE explícito: SQLite e SQL Server não têm caractere de escape padrão
+        $escaped = str_replace(['!', '%', '_', '['], ['!!', '!%', '!_', '!['], $prefix);
+        $wrapped = $db->getQueryGrammar()->wrap($column);
+        $lengthFunction = $db->getDriverName() === 'sqlsrv' ? 'len' : 'length';
+
+        // MAX() de texto erra com tamanhos diferentes ('PED250' > 'PED0252'): com o
+        // mesmo prefixo, o código mais longo é o maior número. Mas só conta código
+        // cujo resto depois do prefixo é só dígito: um código manual mais longo
+        // ('CAIXA' contra '0003', ou 'PEDIDO-X' com prefixo 'PED') virava 0 e o
+        // contador recomeçava, repetindo códigos. Lido em sequência (cursor) até o
+        // primeiro numérico, em qualquer banco, sem expressão regular.
+        $latest = $query
+            ->whereRaw("{$wrapped} like ? escape '!'", [$escaped . '%'])
+            ->orderByRaw("{$lengthFunction}({$wrapped}) desc")
+            ->orderBy($column, 'desc')
+            ->toBase()
+            ->select($column)
+            ->cursor()
+            ->map(fn (object $row) => substr((string) $row->{$field}, strlen($prefix)))
+            ->first(fn (string $suffix) => $suffix !== '' && ctype_digit($suffix));
 
         // Sem limitar a $idLength: códigos antigos podem ser mais longos que o length atual
-        return (int) substr((string) $latest, strlen($prefix));
+        return $latest === null ? 0 : (int) $latest;
     }
 
     /**

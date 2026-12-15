@@ -27,10 +27,18 @@ readonly class CodeConfig
         public string $prefix = '',
         public ?string $resetPattern = null,
         public ?SequenceScope $scope = null,
+        // false = 'scope' => false na config: o model recusa o scope padrão (CodeGenerate::defaultScopeUsing)
+        public bool $usesDefaultScope = true,
     ) {
         if ($resetPattern !== null && !isset(self::RESET_SHORTCUTS[$resetPattern])) {
             self::validateResetPattern($resetPattern);
         }
+    }
+
+    /** A mesma config com o scope informado (o scope padrão, quando o model não declara o seu). */
+    public function withScope(SequenceScope $scope): self
+    {
+        return new self($this->field, $this->length, $this->prefix, $this->resetPattern, $scope, $this->usesDefaultScope);
     }
 
     /**
@@ -69,7 +77,8 @@ readonly class CodeConfig
             length: (int) ($config['length'] ?? config('code-generate.default_length', 4)),
             prefix: $config['prefix'] ?? config('code-generate.default_prefix', ''),
             resetPattern: $config['resetPattern'] ?? null,
-            scope: self::resolveScope($config['scope'] ?? null),
+            scope: ($config['scope'] ?? null) === false ? null : self::resolveScope($config['scope'] ?? null),
+            usesDefaultScope: ($config['scope'] ?? null) !== false,
         );
     }
 
@@ -102,7 +111,7 @@ readonly class CodeConfig
     }
 
     /**
-     * @return array{field: string, length: int, prefix: string, resetPattern: ?string, scope: array<int, string>|string|null}
+     * @return array{field: string, length: int, prefix: string, resetPattern: ?string, scope: array<int, string>|string|false|null}
      */
     public function toArray(): array
     {
@@ -114,6 +123,7 @@ readonly class CodeConfig
             'scope' => match (true) {
                 $this->scope instanceof ColumnScope => $this->scope->columns,
                 $this->scope !== null => $this->scope::class,
+                !$this->usesDefaultScope => false,
                 default => null,
             },
         ];

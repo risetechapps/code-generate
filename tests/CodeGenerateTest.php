@@ -129,12 +129,50 @@ class CodeGenerateTest extends TestCase
         $this->assertSame('A_00006', Order::create()->code);
     }
 
-    public function test_overflow_throws(): void
+    public function test_code_grows_past_the_length_instead_of_failing(): void
     {
+        // length 6 com prefixo de 3 = 3 dígitos; a coluna (7) cabe mais um
+        Order::$config = ['field' => 'code', 'length' => 6, 'prefix' => 'PED'];
+        DB::table('orders')->insert(['code' => 'PED999']);
+
+        $this->assertSame('PED1000', Order::create()->code);
+        $this->assertSame('PED1001', Order::create()->code);
+
+        // Contador perdido (purge): a semente acha o código mais longo, sem repetir
+        DB::table('code_sequences')->delete();
+        $this->assertSame('PED1002', Order::create()->code);
+    }
+
+    public function test_numeric_column_without_prefix_grows_past_the_length(): void
+    {
+        DB::table('tickets')->insert(['number' => 9999]);
+
+        $this->assertSame(10000, (int) Ticket::create()->number);
+
+        DB::table('code_sequences')->delete();
+        $this->assertSame(10001, (int) Ticket::create()->number);
+    }
+
+    public function test_numeric_column_with_prefix_still_overflows(): void
+    {
+        DB::table('tickets')->insert(['number' => 1999]);
+
+        $this->expectException(CodeGenerateException::class);
+        $this->expectExceptionMessage('cannot grow');
+
+        CodeGenerate::generate(Ticket::class, new CodeConfig(field: 'number', length: 4, prefix: '1'));
+    }
+
+    public function test_overflow_throws_when_the_code_does_not_fit_the_column(): void
+    {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            $this->markTestSkipped('SQLite não guarda tamanho de varchar');
+        }
+
         DB::table('orders')->insert(['code' => 'PED9999']);
 
         $this->expectException(CodeGenerateException::class);
-        $this->expectExceptionMessage('Sequence overflow');
+        $this->expectExceptionMessage('exceeds the column max length');
 
         Order::create();
     }
@@ -348,5 +386,37 @@ class CodeGenerateTest extends TestCase
         // Depois de preenchido, volta a ser protegido
         $item->update(['code' => 'HACKED1']);
         $this->assertSame('PED0099', $item->fresh()->code);
+    }
+
+    public function test_seed_ignores_longer_codes_that_are_not_numbers(): void
+    {
+        // Antes: 'CAIXA01' (mais longo) virava 0 e o contador recomeçava em 0001, repetido
+        Order::$config = ['field' => 'code', 'length' => 4, 'prefix' => ''];
+        DB::table('orders')->insert([['code' => '0003'], ['code' => 'CAIXA01']]);
+
+        $this->assertSame('0004', Order::create()->code);
+    }
+
+    public function test_seed_ignores_codes_whose_suffix_is_not_a_number(): void
+    {
+        DB::table('orders')->insert([['code' => 'PED0005'], ['code' => 'PEDIDOX']]);
+
+        $this->assertSame('PED0006', Order::create()->code);
+    }
+
+    public function test_blank_code_is_generated(): void
+    {
+        $this->assertSame('PED0001', Order::create(['code' => ''])->code);
+        $this->assertSame('PED0002', Order::create(['code' => '   '])->code);
+    }
+
+    public function test_blank_code_can_be_filled_on_update(): void
+    {
+        $id = DB::table('orders')->insertGetId(['code' => '']);
+
+        $order = Order::query()->find($id);
+        $order->update(['code' => 'PED0077']);
+
+        $this->assertSame('PED0077', $order->fresh()->code);
     }
 }
