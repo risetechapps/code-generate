@@ -4,7 +4,7 @@ Todas as mudanças relevantes do `risetechapps/code-generate` são documentadas 
 
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
-## [Não lançado]
+## [1.1.0] - 2026-12-15
 
 ### Adicionado
 
